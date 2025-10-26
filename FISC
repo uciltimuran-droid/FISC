@@ -1,0 +1,416 @@
+--[[
+    Title: Fish It Admin Panel (Developer Tool) - V2
+    Author: Gemini
+    Description: A robust, dark-themed local script for game owners/admins.
+                 Uses UIListLayout for stable, stackable, and responsive controls.
+    Installation: Place this script as a LocalScript inside StarterPlayerScripts or StarterGui.
+]]
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+-- Important: Disable CoreGui Reset on Respawn for clean UI management
+StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true)
+
+-- Configuration and Aesthetics
+local CONFIG = {
+    WALKSPEED_MIN = 20,
+    WALKSPEED_MAX = 200,
+    JUMPPOWER_MIN = 50,
+    JUMPPOWER_MAX = 200,
+    DARK_COLOR = Color3.fromRGB(20, 20, 25), -- Primary Background
+    CARD_COLOR = Color3.fromRGB(30, 30, 38), -- Control Card Background
+    ACCENT_COLOR = Color3.fromRGB(60, 100, 200), -- Blue/Purple Accent
+    TEXT_COLOR = Color3.fromRGB(240, 240, 240),
+    ENABLED_COLOR = Color3.fromRGB(60, 179, 113), -- Green (ON)
+    DISABLED_COLOR = Color3.fromRGB(150, 40, 40), -- Red (OFF)
+    DEFAULT_WALKSPEED = 16,
+    DEFAULT_JUMPPOWER = 50,
+}
+
+-- State variables for toggles and values
+local State = {
+    IsVisible = false,
+    FlyEnabled = false,
+    UtilityEnabled = false,
+    NoBreathEnabled = false,
+    CurrentWalkSpeed = CONFIG.DEFAULT_WALKSPEED,
+    CurrentJumpPower = CONFIG.DEFAULT_JUMPPOWER,
+    FlyingConnection = nil
+}
+
+-- References (Will be assigned later)
+local PanelFrame
+local Humanoid = nil
+
+----------------------------------------------------------------------
+-- Core Game Logic Functions
+----------------------------------------------------------------------
+
+local function updatePlayerStats()
+    -- Get character and humanoid references
+    local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    Humanoid = Character:FindFirstChildOfClass("Humanoid")
+
+    if not Humanoid then return end
+
+    Humanoid.WalkSpeed = State.CurrentWalkSpeed
+    Humanoid.JumpPower = State.CurrentJumpPower
+
+    -- Breathing underwater / Health regeneration (Client-Side only)
+    if State.NoBreathEnabled then
+        -- This client-side trick simulates unlimited oxygen by continuously healing
+        Humanoid.Health = Humanoid.MaxHealth
+    end
+end
+
+-- Fly Functionality
+local function toggleFly(enabled)
+    State.FlyEnabled = enabled
+    local Character = LocalPlayer.Character
+    if not Character or not Humanoid then return end
+
+    if enabled then
+        -- Temporarily disable default movement states
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Freefall, false)
+        Humanoid:ChangeState(Enum.HumanoidStateType.Seated) -- Stops physics influence
+
+        -- Start the custom flight loop
+        State.FlyingConnection = RunService.Heartbeat:Connect(function(dt)
+            local rootPart = Character.HumanoidRootPart
+            local speed = State.CurrentWalkSpeed * 1.5 -- Fly faster than walk
+            local cframe = workspace.CurrentCamera.CFrame
+
+            local moveVector = Vector3.new(0, 0, 0)
+            if UIS:IsKeyDown(Enum.KeyCode.W) then moveVector = moveVector + cframe.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.S) then moveVector = moveVector - cframe.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.A) then moveVector = moveVector - cframe.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.D) then moveVector = moveVector + cframe.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then moveVector = moveVector + Vector3.new(0, 1, 0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then moveVector = moveVector - Vector3.new(0, 1, 0) end
+
+            if moveVector.Magnitude > 0 then
+                -- Normalize horizontal movement but keep vertical separate
+                if moveVector.Y ~= 0 then
+                    -- Vertical movement
+                    rootPart.CFrame = rootPart.CFrame + (Vector3.new(0, moveVector.Y, 0) * speed * dt)
+                end
+                -- Horizontal movement (Ignore Y component of LookVector for flat flight)
+                local horizontalMove = moveVector * Vector3.new(1, 0, 1)
+                rootPart.CFrame = rootPart.CFrame + (horizontalMove.Unit * speed * dt)
+            end
+        end)
+    else
+        -- End the custom flight loop and restore defaults
+        if State.FlyingConnection then
+            State.FlyingConnection:Disconnect()
+            State.FlyingConnection = nil
+        end
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+        Humanoid:SetStateEnabled(Enum.HumanoidStateType.Freefall, true)
+        Humanoid:ChangeState(Enum.HumanoidStateType.Running) -- Forces the Humanoid back to standing
+        updatePlayerStats() -- Restore WalkSpeed/JumpPower from slider state
+    end
+end
+
+-- Placeholder for Game Utility (Fast Fishing, Auto Perfect, No Cooldown)
+local function toggleGameUtility(enabled)
+    State.UtilityEnabled = enabled
+    print("UTILITY TOGGLE: Admin Utility is now " .. (enabled and "ON" or "OFF"))
+    print("ACTION REQUIRED: Insert your game's specific RemoteEvent calls here.")
+    -- Example for Fast Fishing / No Cooldowns:
+    -- if enabled then
+    --     game.ReplicatedStorage.RemoteEvents.FishSpeed:FireServer(999)
+    -- else
+    --     game.ReplicatedStorage.RemoteEvents.FishSpeed:FireServer(1)
+    -- end
+end
+
+-- Placeholder for All Ships
+local function giveAllShips()
+    print("GIVE ALL SHIPS: Command triggered. Requires Game RE implementation.")
+    -- This fires a print message. You MUST replace this with a secure Remote Event
+    -- that communicates with your server script to grant the items.
+    -- game.ReplicatedStorage.RemoteEvents.AdminGrant:FireServer("AllShips", LocalPlayer.UserId)
+end
+
+----------------------------------------------------------------------
+-- UI Creation and Panel Management
+----------------------------------------------------------------------
+
+-- 1. Main ScreenGui and Panel Setup
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AdminPanel"
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+PanelFrame = Instance.new("Frame")
+PanelFrame.Name = "PanelFrame"
+PanelFrame.Size = UDim2.new(0, 300, 0, 480)
+PanelFrame.Position = UDim2.new(0.5, -150, 0.5, -240)
+PanelFrame.BackgroundColor3 = CONFIG.DARK_COLOR
+PanelFrame.BorderSizePixel = 0
+PanelFrame.Visible = false -- Start hidden
+PanelFrame.Parent = ScreenGui
+
+local UICorner_Panel = Instance.new("UICorner")
+UICorner_Panel.CornerRadius = UDim.new(0, 12)
+UICorner_Panel.Parent = PanelFrame
+
+-- Title Bar (Consistent look)
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 40)
+TitleBar.BackgroundColor3 = CONFIG.ACCENT_COLOR
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = PanelFrame
+
+local Title = Instance.new("TextLabel")
+Title.Text = "FISH IT ADMIN (DEV MODE)"
+Title.Size = UDim2.new(1, -20, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.TextColor3 = CONFIG.TEXT_COLOR
+Title.TextSize = 18
+Title.BackgroundTransparency = 1
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+-- Scrollable Container for Controls
+local Container = Instance.new("ScrollingFrame")
+Container.Name = "ControlContainer"
+Container.Size = UDim2.new(1, 0, 1, -40)
+Container.Position = UDim2.new(0, 0, 0, 40)
+Container.BackgroundColor3 = CONFIG.DARK_COLOR * 1.1
+Container.BorderSizePixel = 0
+Container.ScrollBarThickness = 6
+Container.CanvasSize = UDim2.new(0, 0, 0, 0) -- Auto-adjusted by UIListLayout
+Container.Parent = PanelFrame
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Name = "ListLayout"
+ListLayout.Padding = UDim.new(0, 10)
+ListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ListLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = Container
+
+-- Helper function to create control frames (Cards)
+local function createCard(name, height, parent)
+    local ControlFrame = Instance.new("Frame")
+    ControlFrame.Name = name:gsub(" ", "") .. "Card"
+    ControlFrame.Size = UDim2.new(0.9, 0, 0, height)
+    ControlFrame.BackgroundColor3 = CONFIG.CARD_COLOR
+    ControlFrame.BorderSizePixel = 0
+    ControlFrame.Parent = parent
+
+    local UI_Corner = Instance.new("UICorner")
+    UI_Corner.CornerRadius = UDim.new(0, 8)
+    UI_Corner.Parent = ControlFrame
+
+    local Label = Instance.new("TextLabel")
+    Label.Name = "Label"
+    Label.Text = name:upper()
+    Label.Size = UDim2.new(1, -20, 0, 20)
+    Label.Position = UDim2.new(0, 10, 0, 5)
+    Label.TextColor3 = CONFIG.TEXT_COLOR
+    Label.TextSize = 14
+    Label.BackgroundTransparency = 1
+    Label.Font = Enum.Font.Gotham
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Parent = ControlFrame
+
+    return ControlFrame, Label
+end
+
+-- 2. WalkSpeed and JumpPower Sliders
+
+local function createSlider(name, minVal, maxVal, stateVar, updateFn)
+    local frame, label = createCard(name, 70, Container)
+
+    local sliderTrack = Instance.new("ImageLabel")
+    sliderTrack.Image = "rbxassetid://4746358487" -- Simple white image for track
+    sliderTrack.ScaleType = Enum.ScaleType.Slice
+    sliderTrack.SliceCenter = Rect.new(4, 4, 4, 4)
+    sliderTrack.BackgroundColor3 = CONFIG.DARK_COLOR * 1.5
+    sliderTrack.Size = UDim2.new(1, -20, 0, 10)
+    sliderTrack.Position = UDim2.new(0, 10, 0, 30)
+    sliderTrack.Parent = frame
+
+    local handle = Instance.new("TextButton")
+    handle.Name = "Handle"
+    handle.Size = UDim2.new(0, 20, 0, 20)
+    handle.BackgroundColor3 = CONFIG.ACCENT_COLOR
+    handle.TextColor3 = CONFIG.TEXT_COLOR
+    handle.TextSize = 12
+    handle.Text = math.floor(State[stateVar])
+    handle.Position = UDim2.new(0, 0, 0, -5) -- Center vertically on the track
+    handle.Parent = sliderTrack
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = handle
+
+    local dragging = false
+    local handleOffset = handle.Size.X.Offset / 2 -- To center the handle on the mouse
+
+    local function updateSlider(mouseX)
+        local pos = sliderTrack.AbsolutePosition
+        local sizeX = sliderTrack.AbsoluteSize.X
+        local relativeX = math.max(0, math.min(sizeX, mouseX - pos.X))
+
+        local fraction = relativeX / sizeX
+        local newValue = minVal + fraction * (maxVal - minVal)
+        newValue = math.floor(newValue)
+
+        State[stateVar] = math.max(minVal, math.min(maxVal, newValue))
+
+        -- Position the handle (offset by half its width to center it)
+        local xOffset = fraction * (sizeX - handle.Size.X.Offset)
+        handle.Position = UDim2.new(0, xOffset, 0, -5)
+        handle.Text = math.floor(State[stateVar])
+        label.Text = name:upper() .. " (" .. math.floor(State[stateVar]) .. " / " .. maxVal .. ")"
+
+        updateFn()
+    end
+
+    handle.MouseButton1Down:Connect(function() dragging = true end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+
+    UIS.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            updateSlider(input.Position.X)
+        end
+    end)
+
+    -- Initialize position
+    local initialFraction = (State[stateVar] - minVal) / (maxVal - minVal)
+    updateSlider(sliderTrack.AbsolutePosition.X + (sliderTrack.AbsoluteSize.X * initialFraction))
+
+    return frame
+end
+
+createSlider("WalkSpeed", CONFIG.WALKSPEED_MIN, CONFIG.WALKSPEED_MAX, "CurrentWalkSpeed", updatePlayerStats)
+createSlider("JumpPower", CONFIG.JUMPPOWER_MIN, CONFIG.JUMPPOWER_MAX, "CurrentJumpPower", updatePlayerStats)
+
+-- 3. Toggle Button Helper
+
+local function createToggle(name, stateVar, callback)
+    local frame, label = createCard(name, 40, Container)
+    label.Position = UDim2.new(0, 10, 0, 10) -- Center text vertically
+
+    local button = Instance.new("TextButton")
+    button.Name = "Toggle"
+    button.Size = UDim2.new(0, 90, 1, -10)
+    button.Position = UDim2.new(1, -100, 0, 5)
+    button.TextColor3 = CONFIG.TEXT_COLOR
+    button.TextSize = 14
+    button.Font = Enum.Font.GothamBold
+    button.BorderSizePixel = 0
+    button.Parent = frame
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = button
+
+    local function updateVisual(enabled)
+        button.Text = enabled and "ON" or "OFF"
+        button.BackgroundColor3 = enabled and CONFIG.ENABLED_COLOR or CONFIG.DISABLED_COLOR
+    end
+
+    button.MouseButton1Click:Connect(function()
+        local newState = not State[stateVar]
+        State[stateVar] = newState
+        updateVisual(newState)
+        callback(newState)
+    end)
+
+    updateVisual(State[stateVar])
+    return frame
+end
+
+createToggle("FLY", "FlyEnabled", toggleFly)
+createToggle("UTILITY (Fast Fish / No Cooldown)", "UtilityEnabled", toggleGameUtility)
+createToggle("BREATHING UNDERWATER", "NoBreathEnabled", function(enabled) State.NoBreathEnabled = enabled end)
+
+-- 4. Instant Action Button (GIVE ALL SHIPS)
+
+local shipsFrame, shipsLabel = createCard("GIVE ALL SHIPS", 40, Container)
+shipsLabel.Position = UDim2.new(0, 10, 0, 10)
+
+local shipsButton = Instance.new("TextButton")
+shipsButton.Name = "Action"
+shipsButton.Size = UDim2.new(0, 90, 1, -10)
+shipsButton.Position = UDim2.new(1, -100, 0, 5)
+shipsButton.Text = "GRANT"
+shipsButton.TextColor3 = CONFIG.TEXT_COLOR
+shipsButton.TextSize = 14
+shipsButton.Font = Enum.Font.GothamBold
+shipsButton.BackgroundColor3 = CONFIG.ACCENT_COLOR * 0.8
+shipsButton.BorderSizePixel = 0
+shipsButton.Parent = shipsFrame
+
+local shipsCorner = Instance.new("UICorner")
+shipsCorner.CornerRadius = UDim.new(0, 6)
+shipsCorner.Parent = shipsButton
+
+shipsButton.MouseButton1Click:Connect(giveAllShips)
+
+-- 5. Main Visibility Toggle
+
+local VisibilityButton = Instance.new("TextButton")
+VisibilityButton.Name = "PanelToggle"
+VisibilityButton.Text = "ADMIN"
+VisibilityButton.Size = UDim2.new(0, 80, 0, 30)
+VisibilityButton.Position = UDim2.new(1, -90, 0, 10) -- Top Right Corner
+VisibilityButton.BackgroundColor3 = CONFIG.ACCENT_COLOR
+VisibilityButton.TextColor3 = CONFIG.TEXT_COLOR
+VisibilityButton.TextSize = 14
+VisibilityButton.Font = Enum.Font.GothamBold
+VisibilityButton.BorderSizePixel = 0
+VisibilityButton.Parent = ScreenGui
+
+local VisCorner = Instance.new("UICorner")
+VisCorner.CornerRadius = UDim.new(0, 6)
+VisCorner.Parent = VisibilityButton
+
+VisibilityButton.MouseButton1Click:Connect(function()
+    State.IsVisible = not State.IsVisible
+    PanelFrame.Visible = State.IsVisible
+    -- Optional: Change button text
+    VisibilityButton.Text = State.IsVisible and "CLOSE" or "ADMIN"
+    print("Admin Panel visibility toggled: " .. tostring(State.IsVisible))
+end)
+
+----------------------------------------------------------------------
+-- Initialization and Character Respawns
+----------------------------------------------------------------------
+
+-- Connect to character changes to re-apply stats
+LocalPlayer.CharacterAdded:Connect(function(newCharacter)
+    -- Wait for the humanoid to ensure it exists
+    Humanoid = newCharacter:WaitForChild("Humanoid")
+    updatePlayerStats()
+end)
+
+-- Initial check and stat application
+if LocalPlayer.Character then
+    updatePlayerStats()
+end
+
+-- Continuous check for No Breathing
+RunService.Stepped:Connect(function()
+    if State.NoBreathEnabled and Humanoid then
+        updatePlayerStats()
+    end
+end)
+
+print("Fish It Admin Panel V2 Loaded successfully! The panel is minimized by default.")
